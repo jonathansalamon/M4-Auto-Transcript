@@ -1,6 +1,8 @@
 
 # 🚀 Transcripteur M4 Pro (Optimisé GPU & MLX)
 
+ATTENTION: Ce projet est entièrement généré par l'IA Gemini Pro
+
 Ce script est une version haute performance du transcripteur audio/vidéo, spécifiquement conçue pour exploiter la puissance des puces **Apple Silicon (M1, M2, M3, M4)**, avec une optimisation maximale pour le **MacBook Pro M4 Pro**.
 
 ## ✨ Points forts de la version M4
@@ -53,6 +55,8 @@ Lancez le script en passant votre fichier audio ou vidéo en paramètre :
 ```bash
 python transcripteur.py "chemin/vers/ma_video.mp4"
 ```
+
+Le script demandera ensuite de décrire votre contexte, vous pouvez écrire votre texte ou passer un fichier.
 
 ### Paramètres modifiables
 Dans le script `transcripteur.py`, vous pouvez ajuster :
