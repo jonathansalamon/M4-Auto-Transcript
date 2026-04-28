@@ -8,8 +8,8 @@ Ce script est une version haute performance du transcripteur audio/vidéo, spéc
 - **Transcription MLX** : Utilise le framework d'Apple pour une transcription via GPU jusqu'à 10x plus rapide qu'en CPU.
 - **Diarisation Nouvelle Génération** : Utilise le modèle `Community-1` de Pyannote (v4.x) avec une accélération hybride Metal/CPU (Fallback) pour une stabilité absolue.
 - **Compatibilité Audio Universelle** : Lecture native à la volée des formats `.m4a`, `.mp4`, `.mp3` grâce à une intégration profonde de FFmpeg.
-- **Gestionnaire de Contexte Intelligent** : Permet l'injection de fichiers `.txt` de vocabulaire avec un compteur de tokens (`tiktoken`) pour ne jamais dépasser les limites de l'IA.
-- **Regroupement Intelligent** : Fusionne automatiquement les blocs de texte consécutifs d'un même locuteur pour une lecture fluide.
+- **Interface 100% Interactive** : Choix de la langue, du modèle d'IA et injection de vocabulaire (via `.txt`) directement dans le terminal, sans jamais toucher au code.
+- **Regroupement Intelligent** : Fusionne automatiquement les blocs de texte consécutifs d'un même locuteur et nettoie les tirets de dialogue pour une lecture fluide.
 
 ## 📋 Prérequis système
 - **Matériel** : Mac avec puce Apple Silicon (M4 Pro recommandé).
@@ -22,7 +22,7 @@ Le script nécessite un accès au nouveau modèle de séparation des voix de **P
 2. Acceptez les conditions d'utilisation pour :
    - [Pyannote Segmentation 3.0](https://huggingface.co/pyannote/segmentation-3.0) (Modèle de base)
    - [Speaker Diarization Community 1](https://huggingface.co/pyannote/speaker-diarization-community-1)
-3. Générez un jeton (Token) dans vos paramètres.
+3. Générez un token HuggingFace dans vos paramètres.
 
 ## 🛠️ Installation
 
@@ -54,12 +54,10 @@ export HF_TOKEN="your-huggingface-token"
 python transcripteur.py "chemin/vers/ma_video.mp4"
 ```
 
-Le script se mettra en pause et vous demandera de décrire votre contexte. Vous pouvez écrire votre texte manuellement dans le terminal ou **glisser-déposer un fichier .txt** contenant votre vocabulaire métier.
-
-### Paramètres modifiables
-Dans le script `transcripteur.py`, vous pouvez ajuster :
-- `LANGUE_FICHIER = "fr"` : Force la langue pour éviter la phase de détection automatique (ou `None` pour l'auto-détection).
-- `MODELE_WHISPER` : Vous pouvez choisir parmi ces options optimisées MLX selon vos besoins :
-  - `"mlx-community/whisper-large-v3-turbo"` : Le plus rapide.
-  - `"mlx-community/whisper-large-v3-mlx"` : La version complète (Moins de fautes d'orthographe en français).
-  - `"mlx-community/whisper-large-v2-mlx"` : L'ancienne version complète, réputée excellente pour les accents et la grammaire française.
+Le script vous guidera alors étape par étape dans le terminal :
+1. **La Langue** : Tapez `fr` pour forcer le français, ou appuyez sur Entrée pour laisser l'IA deviner.
+2. **Le Modèle Whisper** : 
+   - **1. Turbo** : Le plus rapide, idéal pour l'anglais ou les brouillons.
+   - **2. Large V3** : La version complète, excellente précision globale.
+   - **3. Large V2** : La version de référence, réputée pour faire très peu de fautes d'orthographe et de grammaire en français.
+3. **Le Contexte** : Glissez-déposez un fichier `.txt` contenant les prénoms et le jargon de la réunion, ou tapez-les directement. Le script vérifiera automatiquement que votre texte ne dépasse pas la limite de mémoire de l'IA.

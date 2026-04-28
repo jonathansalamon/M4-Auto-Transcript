@@ -13,11 +13,6 @@ from pyannote.audio import Pipeline
 # On autorise le Mac à jongler entre GPU et CPU pour éviter les bugs
 os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
 
-# --- CONFIGURATION M4 PRO ---
-MODELE_WHISPER = "mlx-community/whisper-large-v2-mlx" 
-LANGUE_FICHIER = None
-# -----------------------------
-
 class Chronometre:
     def __init__(self, message):
         self.message = message
@@ -50,21 +45,39 @@ def formater_duree(secondes):
     return f"{int(secondes//60)}m {int(secondes%60)}s"
 
 def sauvegarder_etat(segments, chemin, regroupement=False):
-    """Sauvegarde les segments. Regroupe si demandé (pour le fichier final)."""
+    """Sauvegarde les segments. Regroupe si demandé, en corrigeant les locuteurs via Whisper et nettoie les tirets."""
     if not segments: return
     
     data_to_save = segments
     if regroupement:
         data_to_save = []
         current = segments[0].copy()
+        # Nettoyage du tout premier segment
+        current['text'] = current['text'].strip().lstrip('-–').strip()
         for i in range(1, len(segments)):
-            nxt = segments[i]
-            if nxt.get('speaker') == current.get('speaker'):
+            nxt = segments[i].copy()
+            texte_suivant = nxt['text'].strip()
+            
+            # DÉTECTION DE DIALOGUE : Whisper utilise '-' ou '–'
+            changement_voix_whisper = texte_suivant.startswith('-') or texte_suivant.startswith('–')
+
+            # On efface le tiret
+            if changement_voix_whisper:
+                texte_suivant = texte_suivant.lstrip('-–').strip()
+                nxt['text'] = texte_suivant
+            
+            # On fusionne SEULEMENT si c'est le même locuteur ET qu'il n'y a pas de tiret
+            if nxt.get('speaker') == current.get('speaker') and not changement_voix_whisper:
                 current['end'] = nxt['end']
-                current['text'] = current['text'].strip() + " " + nxt['text'].strip()
+                current['text'] = current['text'].strip() + " " + texte_suivant
             else:
                 data_to_save.append(current)
-                current = nxt.copy()
+                current = nxt
+                
+                # Si Pyannote s'est trompé (même locuteur malgré le tiret de réponse)
+                if current.get('speaker') == data_to_save[-1].get('speaker') and changement_voix_whisper:
+                    current['speaker'] = "Inconnu"
+                    
         data_to_save.append(current)
 
     with open(chemin, "w", encoding="utf-8") as f:
@@ -124,7 +137,7 @@ def fusionner(whisper_segments, diarize_output):
         s["speaker"] = max(scores, key=scores.get) if scores else "Inconnu"
     return whisper_segments
 
-def transcrire_et_diariser(fichier, contexte=None):
+def transcrire_et_diariser(fichier, contexte=None, modele="mlx-community/whisper-large-v3-turbo", langue=None):
     debut_global = time.time()
     nom_base = fichier.rsplit('.', 1)[0]
     
@@ -137,8 +150,8 @@ def transcrire_et_diariser(fichier, contexte=None):
     chrono.start()
     res = mlx_whisper.transcribe(
         fichier, 
-        path_or_hf_repo=MODELE_WHISPER, 
-        language=LANGUE_FICHIER,
+        path_or_hf_repo=modele, 
+        language=langue,
         initial_prompt=contexte
     )
     chrono.stop()
@@ -179,8 +192,30 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     if os.path.exists(args.fichier):
-        contexte_utilisateur = None
+        # --- MENU 1 : LANGUE ---
+        print("\n" + "="*60)
+        print("🌍 CHOIX DE LA LANGUE")
+        print("Tapez 'fr' pour français, 'en' pour anglais.")
+        print("(Laissez vide et appuyez sur Entrée pour la détection automatique)")
+        langue_choisie = input("-> Langue : ").strip().lower()
+        langue_choisie = langue_choisie if langue_choisie else None
+
+        # --- MENU 2 : MODÈLE ---
+        print("\n" + "="*60)
+        print("🧠 CHOIX DU MODÈLE WHISPER")
+        print("1. Turbo (Le plus rapide - Par défaut)")
+        print("2. Large V3 (Très précis globalement)")
+        print("3. Large V2 (Expert pour le français et la ponctuation)")
+        choix_modele = input("-> Votre choix (1/2/3) : ").strip()
         
+        if choix_modele == "2":
+            modele_choisi = "mlx-community/whisper-large-v3-mlx"
+        elif choix_modele == "3":
+            modele_choisi = "mlx-community/whisper-large-v2-mlx"
+        else:
+            modele_choisi = "mlx-community/whisper-large-v3-turbo"
+
+        contexte_utilisateur = None
         while True:
             print("\n" + "="*60)
             print("🧠 AIDEZ L'IA : VOCABULAIRE ET CONTEXTE (Optionnel)")
@@ -238,6 +273,6 @@ if __name__ == "__main__":
                 break 
                 
         # Lancement de la transcription
-        transcrire_et_diariser(args.fichier, contexte=contexte_utilisateur)
+        transcrire_et_diariser(args.fichier, contexte=contexte_utilisateur, modele=modele_choisi, langue=langue_choisie)
     else:
         print("Erreur : Fichier introuvable.")
