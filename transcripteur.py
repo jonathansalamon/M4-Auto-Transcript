@@ -4,13 +4,18 @@ import threading
 import sys
 import argparse
 import mlx_whisper
+import subprocess
+import numpy as np
 import torch
 import pandas as pd
-from whisperx.diarize import DiarizationPipeline
+from pyannote.audio import Pipeline
+
+# On autorise le Mac à jongler entre GPU et CPU pour éviter les bugs
+os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
 
 # --- CONFIGURATION M4 PRO ---
-MODELE_WHISPER = "mlx-community/whisper-large-v3-turbo" 
-LANGUE_FICHIER = "fr" 
+MODELE_WHISPER = "mlx-community/whisper-large-v2-mlx" 
+LANGUE_FICHIER = None
 # -----------------------------
 
 class Chronometre:
@@ -66,18 +71,45 @@ def sauvegarder_etat(segments, chemin, regroupement=False):
         for s in data_to_save:
             f.write(f"[{formater_temps(s['start'])} - {formater_temps(s['end'])}] {s.get('speaker', 'En attente...')} :\n{s['text'].strip()}\n\n")
 
+def charger_audio_robuste(chemin_fichier):
+    """Utilise FFmpeg pour lire n'importe quel format (m4a, mp4, etc.) et le convertir pour l'IA."""
+    sr = 16000 # Pyannote et Whisper travaillent de manière optimale à 16kHz
+    commande = [
+        "ffmpeg", "-nostdin", "-threads", "0", "-i", chemin_fichier,
+        "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le", "-ar", str(sr), "-"
+    ]
+    try:
+        # On lance FFmpeg silencieusement en arrière-plan
+        out = subprocess.run(commande, capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"Erreur de lecture FFmpeg : {e.stderr.decode('utf-8', errors='ignore')}")
+    
+    # On transforme le son brut en tableau mathématique (Tenseur) pour PyTorch
+    audio_np = np.frombuffer(out, np.int16).flatten().astype(np.float32) / 32768.0
+    waveform = torch.from_numpy(audio_np).unsqueeze(0)
+    
+    return waveform, sr
+
 def fusionner(whisper_segments, diarize_output):
     segments_voix = []
     try:
-        if isinstance(diarize_output, pd.DataFrame):
-            segments_voix = diarize_output.to_dict('records')
+        if hasattr(diarize_output, 'speaker_diarization'):
+            annotation = diarize_output.speaker_diarization
+            segments_voix = [{'start': s.start, 'end': s.end, 'speaker': l} for s, _, l in annotation.itertracks(yield_label=True)]
+        elif hasattr(diarize_output, 'itertracks'):
+            segments_voix = [{'start': s.start, 'end': s.end, 'speaker': l} for s, _, l in diarize_output.itertracks(yield_label=True)]
         elif hasattr(diarize_output, 'rows'):
             segments_voix = [dict(row._asdict()) if hasattr(row, '_asdict') else row for row in diarize_output.rows]
         else:
             segments_voix = list(diarize_output)
-    except: pass
+    except Exception as e: 
+        print(f"\n⚠️ Erreur de lecture des voix : {e}")
 
-    if not segments_voix: return whisper_segments
+    if not segments_voix: 
+        print("\n❌ Avertissement : 0 voix détectée par Pyannote !")
+        return whisper_segments
+        
+    print(f"-> {len(segments_voix)} segments vocaux détectés par l'IA.")
 
     for s in whisper_segments:
         s_start, s_end = s["start"], s["end"]
@@ -114,14 +146,16 @@ def transcrire_et_diariser(fichier, contexte=None):
     print(f"-> ✔ Sauvegardé en {formater_duree(time.time() - t1)}")
 
     # --- ÉTAPE 2 : DIARISATION ---
-    print("\nÉtape 2/3 : Identification des voix (MPS)...")
+    print("\nÉtape 2/3 : Identification des voix (Community-1 via MPS)...")
     t2 = time.time()
-    chrono = Chronometre("-> Analyse avec MPS")
+    chrono = Chronometre("-> Analyse avec Community-1")
     chrono.start()
-    pipeline = DiarizationPipeline(device="mps")
-    import whisperx
-    audio = whisperx.load_audio(fichier)
-    diarize_out = pipeline(audio)
+    pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-community-1")
+    pipeline.to(torch.device("mps"))
+    # Lecture universelle de l'audio (m4a, mp4, wav...) via FFmpeg
+    waveform, sample_rate = charger_audio_robuste(fichier)
+    # On envoie le signal brut au pipeline Community-1
+    diarize_out = pipeline({"waveform": waveform, "sample_rate": sample_rate})
     chrono.stop()
     # On sauvegarde une version intermédiaire synchronisée mais non-groupée
     temp_segments = fusionner(res["segments"].copy(), diarize_out)
