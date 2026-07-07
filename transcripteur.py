@@ -18,16 +18,13 @@ class Chronometre:
         self.message = message
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run)
-        self.avancement = ""  # <-- Nouvelle variable pour le suivi [X/Y]
 
     def _run(self):
         start = time.time()
         while not self.stop_event.is_set():
             elapsed = int(time.time() - start)
             mins, secs = divmod(elapsed, 60)
-            # Si un avancement est défini, on l'affiche juste après le message
-            txt_progression = f" {self.avancement}" if self.avancement else ""
-            sys.stdout.write(f"\r{self.message}{txt_progression} [Temps écoulé : {mins:02d}m {secs:02d}s] ...")
+            sys.stdout.write(f"\r{self.message} [Temps écoulé : {mins:02d}m {secs:02d}s] ...")
             sys.stdout.flush()
             time.sleep(1)
         sys.stdout.write("\r" + " " * 100 + "\r")
@@ -146,87 +143,44 @@ def transcrire_et_diariser(fichier, contexte=None, modele="mlx-community/whisper
     
     print(f"\n🚀 ANALYSE DE L'ENREGISTREMENT - Fichier : - {os.path.basename(fichier)}\n" + "="*60)
 
-    # --- ÉTAPE 1 : DIARISATION ---
-    print("Étape 1/3 : Identification des voix (Community-1 via MPS)...")
+    # --- ÉTAPE 1 : TRANSCRIPTION ---
+    print("Étape 1/3 : Transcription (GPU MLX)...")
     t1 = time.time()
-    chrono = Chronometre("-> Analyse de la structure des voix")
+    chrono = Chronometre("-> Traitement GPU")
     chrono.start()
-    
+    res = mlx_whisper.transcribe(
+        fichier, 
+        path_or_hf_repo=modele, 
+        language=langue,
+        initial_prompt=contexte
+    )
+    chrono.stop()
+    sauvegarder_etat(res["segments"], f"{nom_base}_1_BRUT.txt")
+    print(f"-> ✔ Sauvegardé en {formater_duree(time.time() - t1)}")
+
+    # --- ÉTAPE 2 : DIARISATION ---
+    print("\nÉtape 2/3 : Identification des voix (Community-1 via MPS)...")
+    t2 = time.time()
+    chrono = Chronometre("-> Analyse avec Community-1")
+    chrono.start()
     pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-community-1")
     pipeline.to(torch.device("mps"))
-    
-    # Lecture universelle de l'audio via FFmpeg
+    # Lecture universelle de l'audio (m4a, mp4, wav...) via FFmpeg
     waveform, sample_rate = charger_audio_robuste(fichier)
+    # On envoie le signal brut au pipeline Community-1
     diarize_out = pipeline({"waveform": waveform, "sample_rate": sample_rate})
     chrono.stop()
-    print(f"-> ✔ Diarisation terminée en {formater_duree(time.time() - t1)}")
-
-    # --- ÉTAPE 2 : REGROUPEMENT ET TRANSCRIPTION PAR BLOC ---
-    print("\nÉtape 2/3 : Transcription par segment...")
-    t2 = time.time()
-    chrono = Chronometre("-> Analyse Whisper par segment")
-    chrono.start()
-
-    annotation = diarize_out.speaker_diarization
-    segments_voix = []
-    current_seg = None
-
-    # Regroupement des segments de Pyannote
-    for s, _, l in annotation.itertracks(yield_label=True):
-        if current_seg is None:
-            current_seg = {"start": s.start, "end": s.end, "speaker": l}
-        elif current_seg["speaker"] == l and (s.start - current_seg["end"]) < 2.0: 
-            # Même locuteur et moins de 2 secondes de silence -> on fusionne le segment audio
-            current_seg["end"] = s.end
-        else:
-            segments_voix.append(current_seg)
-            current_seg = {"start": s.start, "end": s.end, "speaker": l}
-    if current_seg:
-        segments_voix.append(current_seg)
-
-    total_blocs = len(segments_voix)
-    print(f"-> {total_blocs} blocs de parole identifiés. Début de la transcription...")
-
-    final_segments = []
-    waveform_np = waveform[0].numpy()  # Conversion en tableau numpy pour extraction rapide
-
-    for idx, seg in enumerate(segments_voix):
-        chrono.avancement = f"[{idx + 1}/{total_blocs}]"
-        start_sample = int(seg["start"] * sample_rate)
-        end_sample = int(seg["end"] * sample_rate)
-        audio_chunk = waveform_np[start_sample:end_sample]
-        
-        # On ignore les bruits ou segments de moins de 0.5 seconde
-        if len(audio_chunk) < int(0.5 * sample_rate):
-            continue
-
-        # Si l'utilisateur a choisi 'fr' ou 'en' dans le menu, on l'applique.
-        # Si laissé vide (None), Whisper va auto-détecter la langue du MORCEAU uniquement.
-        res = mlx_whisper.transcribe(
-            audio_chunk, 
-            path_or_hf_repo=modele, 
-            language=langue,
-            initial_prompt=contexte
-        )
-        
-        # Ajustement des timestamps locaux du morceau vers le timestamp global du fichier
-        for w_seg in res["segments"]:
-            final_segments.append({
-                "start": seg["start"] + w_seg["start"],
-                "end": seg["start"] + w_seg["end"],
-                "speaker": seg["speaker"],
-                "text": w_seg["text"]
-            })
-
-    chrono.stop()
-    sauvegarder_etat(final_segments, f"{nom_base}_2_VOIX.txt")
-    print(f"-> ✔ Transcription par bloc terminée en {formater_duree(time.time() - t2)}")
+    # On sauvegarde une version intermédiaire synchronisée mais non-groupée
+    temp_segments = fusionner(res["segments"].copy(), diarize_out)
+    sauvegarder_etat(temp_segments, f"{nom_base}_2_VOIX.txt")
+    print(f"-> ✔ Sauvegardé en {formater_duree(time.time() - t2)}")
 
     # --- ÉTAPE 3 : FUSION FINALE ---
-    print("\nÉtape 3/3 : Fusion et mise en page finale...")
+    print("\nÉtape 3/3 : Fusion et mise en page...")
     t3 = time.time()
-    sauvegarder_etat(final_segments, f"{nom_base}_3_FINAL.txt", regroupement=True)
-    print(f"-> ✔ Fichier final sauvegardé en {formater_duree(time.time() - t3)}")
+    final = fusionner(res["segments"], diarize_out)
+    sauvegarder_etat(final, f"{nom_base}_3_FINAL.txt", regroupement=True)
+    print(f"-> ✔ Sauvegardé en {formater_duree(time.time() - t3)}")
 
     print("\n" + "="*60)
     print(f"🎉 OPÉRATION RÉUSSIE en {formater_duree(time.time() - debut_global)}")
@@ -242,7 +196,7 @@ if __name__ == "__main__":
         print("\n" + "="*60)
         print("🌍 CHOIX DE LA LANGUE")
         print("Tapez 'fr' pour français, 'en' pour anglais.")
-        print("(Laissez vide et appuyez sur Entrée pour la détection automatique ou enregistrement multi-langue)")
+        print("(Laissez vide et appuyez sur Entrée pour la détection automatique)")
         langue_choisie = input("-> Langue : ").strip().lower()
         langue_choisie = langue_choisie if langue_choisie else None
 

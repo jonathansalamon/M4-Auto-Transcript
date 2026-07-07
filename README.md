@@ -29,23 +29,19 @@ Le script nécessite un accès au nouveau modèle de séparation des voix de **P
 Nous utilisons des bibliothèques très spécifiques pour éviter les crashs sur puce Apple. Suivez cet ordre d'installation dans votre environnement virtuel :
 
 ```bash
-# 1. Installation de FFMPEG
-brew install ffmpeg@7
-brew link ffmpeg@7 --force
-
-# 2. Activation de l'environnement
+# 1. Activation de l'environnement
 source whisper_env/bin/activate
 
-# 3. Nettoyage des anciennes dépendances conflictuelles (si vous mettez à jour le projet)
+# 2. Nettoyage des anciennes dépendances conflictuelles (si vous mettez à jour le projet)
 pip uninstall -y whisperx torchaudio
 
-# 4. Installation du moteur MLX et des outils de calcul mathématique
+# 3. Installation du moteur MLX et des outils de calcul mathématique
 pip install mlx mlx-whisper numpy pandas torch==2.5.1
 
-# 5. Installation du modèle vocal de nouvelle génération
+# 4. Installation du modèle vocal de nouvelle génération
 pip install pyannote.audio
 
-# 6. Installation du compteur de tokens pour le contexte interactif
+# 5. Installation du compteur de tokens pour le contexte interactif
 pip install tiktoken
 ```
 
